@@ -39,3 +39,728 @@ git push -u origin main
 4. **Authorize Render** to access your repositories
 
 ---
+
+## Step 3: Create PostgreSQL Database
+
+1. **From Render Dashboard**, click **"New +"** → **"PostgreSQL"**
+2. **Configure database:**
+   - Name: `retailerfinder-db`
+   - Database: `retailerfinder` (or leave default)
+   - User: `retailerfinder_user` (or leave default)
+   - Region: **Oregon (US West)** or closest to you
+   - Plan: **Free**
+3. **Click "Create Database"**
+4. **Wait 2-3 minutes** for database to be created
+5. **Copy the "Internal Database URL"** (you'll need this for backend)
+
+---
+
+## Step 4: Update Backend Configuration for Render
+
+**Create/update `backend/config/database.js`:**
+
+```javascript
+require('dotenv').config();
+const { Sequelize } = require('sequelize');
+
+// Render provides DATABASE_URL automatically
+const sequelize = process.env.DATABASE_URL
+  ? new Sequelize(process.env.DATABASE_URL, {
+      dialect: 'postgres',
+      protocol: 'postgres',
+      dialectOptions: {
+        ssl: {
+          require: true,
+          rejectUnauthorized: false
+        }
+      },
+      logging: false
+    })
+  : new Sequelize(
+      process.env.DB_NAME,
+      process.env.DB_USER,
+      process.env.DB_PASSWORD,
+      {
+        host: process.env.DB_HOST,
+        dialect: 'postgres',
+        logging: false
+      }
+    );
+
+module.exports = sequelize;
+```
+
+**Update `backend/package.json` to add build script:**
+
+```json
+{
+  "name": "retailerfinder-backend",
+  "version": "1.0.0",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "build": "echo 'No build step required'"
+  },
+  "dependencies": {
+    "body-parser": "^1.20.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.0.3",
+    "express": "^4.18.2",
+    "json2csv": "^5.0.7",
+    "pg": "^8.10.0",
+    "sequelize": "^6.32.0"
+  }
+}
+```
+
+**Commit and push these changes to GitHub:**
+```bash
+git add .
+git commit -m "Configure for Render deployment"
+git push
+```
+
+---
+
+## Step 5: Deploy Backend to Render
+
+1. **From Render Dashboard**, click **"New +"** → **"Web Service"**
+
+2. **Connect repository:**
+   - Find and select your `retailerfinder` repository
+   - Click "Connect"
+
+3. **Configure backend service:**
+   - **Name:** `retailerfinder-backend`
+   - **Region:** Same as database (Oregon US West)
+   - **Root Directory:** `backend`
+   - **Environment:** `Node`
+   - **Build Command:** `npm install`
+   - **Start Command:** `npm start`
+   - **Plan:** **Free**
+
+4. **Add Environment Variables** (click "Advanced"):
+   - Click "Add Environment Variable"
+   - **Key:** `DATABASE_URL`
+   - **Value:** Paste the Internal Database URL you copied from Step 3
+   - Click "Add Environment Variable"
+   - **Key:** `NODE_ENV`
+   - **Value:** `production`
+
+5. **Click "Create Web Service"**
+
+6. **Wait for deployment** (3-5 minutes)
+   - Watch the logs for "Build succeeded" and "Live"
+   - Your backend URL will be: `https://retailerfinder-backend.onrender.com`
+
+7. **Test the API:**
+   - Visit: `https://retailerfinder-backend.onrender.com/api/retailers`
+   - Should see: `{"data":[],"total":0,"page":1,"totalPages":0}`
+
+---
+
+## Step 6: Update Frontend Configuration for Render
+
+**Update `frontend/next.config.js`:**
+
+```javascript
+module.exports = {
+  reactStrictMode: true,
+  async rewrites() {
+    return [
+      {
+        source: '/api/:path*',
+        destination: process.env.NEXT_PUBLIC_BACKEND_URL 
+          ? `${process.env.NEXT_PUBLIC_BACKEND_URL}/api/:path*`
+          : 'http://localhost:5000/api/:path*'
+      }
+    ];
+  }
+};
+```
+
+**Update `frontend/package.json`:**
+
+```json
+{
+  "name": "retailerfinder-frontend",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start -p $PORT"
+  },
+  "dependencies": {
+    "next": "^13.0.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "mapbox-gl": "^2.14.1"
+  }
+}
+```
+
+Note: The `-p $PORT` allows Render to set the port dynamically.
+
+**Commit and push:**
+```bash
+git add .
+git commit -m "Configure frontend for Render"
+git push
+```
+
+---
+
+## Step 7: Deploy Frontend to Render
+
+1. **From Render Dashboard**, click **"New +"** → **"Web Service"**
+
+2. **Connect repository:**
+   - Select your `retailerfinder` repository again
+   - Click "Connect"
+
+3. **Configure frontend service:**
+   - **Name:** `retailerfinder-frontend`
+   - **Region:** Same as backend (Oregon US West)
+   - **Root Directory:** `frontend`
+   - **Environment:** `Node`
+   - **Build Command:** `npm install && npm run build`
+   - **Start Command:** `npm start`
+   - **Plan:** **Free**
+
+4. **Add Environment Variables** (click "Advanced"):
+   - Click "Add Environment Variable"
+   - **Key:** `NEXT_PUBLIC_BACKEND_URL`
+   - **Value:** `https://retailerfinder-backend.onrender.com`
+   - Click "Add Environment Variable"
+   - **Key:** `NEXT_PUBLIC_MAPBOX_TOKEN`
+   - **Value:** Your Mapbox token from https://account.mapbox.com/
+
+5. **Click "Create Web Service"**
+
+6. **Wait for deployment** (5-10 minutes)
+   - Next.js takes longer to build
+   - Watch logs for "Build succeeded" and "Live"
+   - Your frontend URL will be: `https://retailerfinder-frontend.onrender.com`
+
+7. **Visit your app!**
+   - Go to: `https://retailerfinder-frontend.onrender.com`
+   - You should see the RetailerFinder interface!
+
+---
+
+## Step 8: Update Backend CORS (Important!)
+
+Your backend needs to allow requests from your frontend domain.
+
+**Update `backend/server.js`:**
+
+```javascript
+require('dotenv').config();
+const express = require('express');
+const cors = require('cors');
+const bodyParser = require('body-parser');
+const { Op } = require('sequelize');
+const sequelize = require('./config/database');
+const Retailer = require('./models/retailer');
+const { Parser } = require('json2csv');
+
+const app = express();
+
+// Configure CORS for Render deployment
+const corsOptions = {
+  origin: process.env.FRONTEND_URL || '*',
+  credentials: true
+};
+app.use(cors(corsOptions));
+app.use(bodyParser.json());
+
+// ... rest of your code
+```
+
+**Add FRONTEND_URL to backend environment variables in Render:**
+1. Go to your backend service in Render dashboard
+2. Click "Environment" tab
+3. Add new variable:
+   - **Key:** `FRONTEND_URL`
+   - **Value:** `https://retailerfinder-frontend.onrender.com`
+4. Click "Save Changes"
+5. Service will automatically redeploy
+
+---
+
+## Step 9: Add Sample Data (Optional)
+
+**Connect to your database:**
+
+1. In Render Dashboard, go to your **PostgreSQL database**
+2. Click "Connect" → Copy the "External Database URL"
+3. Use a tool like:
+   - **pgAdmin** (desktop app)
+   - **TablePlus** (desktop app)
+   - **Render Shell** (in dashboard, click "Shell" tab)
+
+**Insert sample data:**
+
+```sql
+INSERT INTO "Retailers" (
+  "companyName", "city", "state", "phone", "email", 
+  "category", "latitude", "longitude", "verified",
+  "createdAt", "updatedAt"
+) VALUES 
+  ('Tech Store', 'Austin', 'TX', '512-555-0100', 'info@techstore.com',
+   'Electronics', 30.2672, -97.7431, true, NOW(), NOW()),
+  ('Green Grocer', 'Portland', 'OR', '503-555-0200', 'contact@greengrocer.com',
+   'Grocery', 45.5152, -122.6784, true, NOW(), NOW()),
+  ('Fashion Boutique', 'New York', 'NY', '212-555-0300', 'hello@fashionboutique.com',
+   'Retail', 40.7128, -74.0060, false, NOW(), NOW());
+```
+
+---
+
+## Important Notes
+
+### Free Tier Limitations
+- **Backend & Frontend:** Will spin down after 15 minutes of inactivity
+- **First request after sleep:** Takes 30-50 seconds (cold start)
+- **Database:** 90-day expiration on free tier (can be extended)
+
+### Keep Services Awake (Optional)
+Use a service like **UptimeRobot** (free) to ping your backend every 14 minutes:
+1. Sign up at https://uptimerobot.com
+2. Add monitor for: `https://retailerfinder-backend.onrender.com/api/retailers`
+3. Check interval: 14 minutes
+
+### Troubleshooting
+
+**Backend not responding:**
+- Check logs in Render dashboard
+- Verify DATABASE_URL is set
+- Ensure port binding: `app.listen(process.env.PORT || 5000)`
+
+**Frontend can't connect to backend:**
+- Check NEXT_PUBLIC_BACKEND_URL is correct
+- Verify CORS settings in backend
+- Check browser console for errors
+
+**Database connection error:**
+- Verify DATABASE_URL in backend environment
+- Check SSL settings in database.js
+- Ensure database is "Available" in Render
+
+**Map not loading:**
+- Verify NEXT_PUBLIC_MAPBOX_TOKEN is set
+- Check Mapbox token is valid
+- Look for errors in browser console
+
+---
+
+## Your Live URLs
+
+After deployment:
+- **Frontend:** https://retailerfinder-frontend.onrender.com
+- **Backend API:** https://retailerfinder-backend.onrender.com/api/retailers
+- **Database:** Managed in Render Dashboard
+
+---
+
+## Next Steps
+
+1. **Test all features:**
+   - Search functionality
+   - Map display
+   - CSV export
+   - Add new retailer
+
+2. **Add custom domain (Optional):**
+   - Render allows free custom domains
+   - Go to service → Settings → Custom Domain
+
+3. **Monitor performance:**
+   - Check logs regularly
+   - Set up UptimeRobot for monitoring
+
+4. **Upgrade if needed:**
+   - Paid plans start at $7/month
+   - No cold starts on paid plans
+   - More database storage
+
+---
+
+## Cost Summary
+
+**100% Free Setup:**
+- ✓ Backend Web Service (Free tier)
+- ✓ Frontend Web Service (Free tier)
+- ✓ PostgreSQL Database (Free tier)
+- ✓ Automatic SSL/HTTPS
+- ✓ Total: $0/month
+
+**Optional Paid Upgrades:**
+- Individual services: $7/month each
+- Database upgrade: $7/month
+- No cold starts + more resources
+
+---
+
+
+## Step 3: Create PostgreSQL Database
+
+1. **From Render Dashboard**, click **"New +"** → **"PostgreSQL"**
+2. **Configure database:**
+   - Name: `retailerfinder-db`
+   - Database: `retailerfinder` (or leave default)
+   - User: `retailerfinder_user` (or leave default)
+   - Region: **Oregon (US West)** or closest to you
+   - Plan: **Free**
+3. **Click "Create Database"**
+4. **Wait 2-3 minutes** for database to be created
+5. **Copy the "Internal Database URL"** (you'll need this for backend)
+
+---
+
+## Step 4: Update Backend Configuration for Render
+
+**Create/update `backend/config/database.js`:**
+
+```javascript
+require('dotenv').config();
+const { Sequelize } = require('sequelize');
+
+// Render provides DATABASE_URL automatically
+const sequelize = process.env.DATABASE_URL
+  ? new Sequelize(process.env.DATABASE_URL, {
+      dialect: 'postgres',
+      protocol: 'postgres',
+      dialectOptions: {
+        ssl: {
+          require: true,
+          rejectUnauthorized: false
+        }
+      },
+      logging: false
+    })
+  : new Sequelize(
+      process.env.DB_NAME,
+      process.env.DB_USER,
+      process.env.DB_PASSWORD,
+      {
+        host: process.env.DB_HOST,
+        dialect: 'postgres',
+        logging: false
+      }
+    );
+
+module.exports = sequelize;
+```
+
+**Update `backend/package.json` to add build script:**
+
+```json
+{
+  "name": "retailerfinder-backend",
+  "version": "1.0.0",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "build": "echo 'No build step required'"
+  },
+  "dependencies": {
+    "body-parser": "^1.20.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.0.3",
+    "express": "^4.18.2",
+    "json2csv": "^5.0.7",
+    "pg": "^8.10.0",
+    "sequelize": "^6.32.0"
+  }
+}
+```
+
+**Commit and push these changes to GitHub:**
+```bash
+git add .
+git commit -m "Configure for Render deployment"
+git push
+```
+
+---
+
+## Step 5: Deploy Backend to Render
+
+1. **From Render Dashboard**, click **"New +"** → **"Web Service"**
+
+2. **Connect repository:**
+   - Find and select your `retailerfinder` repository
+   - Click "Connect"
+
+3. **Configure backend service:**
+   - **Name:** `retailerfinder-backend`
+   - **Region:** Same as database (Oregon US West)
+   - **Root Directory:** `backend`
+   - **Environment:** `Node`
+   - **Build Command:** `npm install`
+   - **Start Command:** `npm start`
+   - **Plan:** **Free**
+
+4. **Add Environment Variables** (click "Advanced"):
+   - Click "Add Environment Variable"
+   - **Key:** `DATABASE_URL`
+   - **Value:** Paste the Internal Database URL you copied from Step 3
+   - Click "Add Environment Variable"
+   - **Key:** `NODE_ENV`
+   - **Value:** `production`
+
+5. **Click "Create Web Service"**
+
+6. **Wait for deployment** (3-5 minutes)
+   - Watch the logs for "Build succeeded" and "Live"
+   - Your backend URL will be: `https://retailerfinder-backend.onrender.com`
+
+7. **Test the API:**
+   - Visit: `https://retailerfinder-backend.onrender.com/api/retailers`
+   - Should see: `{"data":[],"total":0,"page":1,"totalPages":0}`
+
+---
+
+## Step 6: Update Frontend Configuration for Render
+
+**Update `frontend/next.config.js`:**
+
+```javascript
+module.exports = {
+  reactStrictMode: true,
+  async rewrites() {
+    return [
+      {
+        source: '/api/:path*',
+        destination: process.env.NEXT_PUBLIC_BACKEND_URL 
+          ? `${process.env.NEXT_PUBLIC_BACKEND_URL}/api/:path*`
+          : 'http://localhost:5000/api/:path*'
+      }
+    ];
+  }
+};
+```
+
+**Update `frontend/package.json`:**
+
+```json
+{
+  "name": "retailerfinder-frontend",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start -p $PORT"
+  },
+  "dependencies": {
+    "next": "^13.0.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "mapbox-gl": "^2.14.1"
+  }
+}
+```
+
+Note: The `-p $PORT` allows Render to set the port dynamically.
+
+**Commit and push:**
+```bash
+git add .
+git commit -m "Configure frontend for Render"
+git push
+```
+
+---
+
+## Step 7: Deploy Frontend to Render
+
+1. **From Render Dashboard**, click **"New +"** → **"Web Service"**
+
+2. **Connect repository:**
+   - Select your `retailerfinder` repository again
+   - Click "Connect"
+
+3. **Configure frontend service:**
+   - **Name:** `retailerfinder-frontend`
+   - **Region:** Same as backend (Oregon US West)
+   - **Root Directory:** `frontend`
+   - **Environment:** `Node`
+   - **Build Command:** `npm install && npm run build`
+   - **Start Command:** `npm start`
+   - **Plan:** **Free**
+
+4. **Add Environment Variables** (click "Advanced"):
+   - Click "Add Environment Variable"
+   - **Key:** `NEXT_PUBLIC_BACKEND_URL`
+   - **Value:** `https://retailerfinder-backend.onrender.com`
+   - Click "Add Environment Variable"
+   - **Key:** `NEXT_PUBLIC_MAPBOX_TOKEN`
+   - **Value:** Your Mapbox token from https://account.mapbox.com/
+
+5. **Click "Create Web Service"**
+
+6. **Wait for deployment** (5-10 minutes)
+   - Next.js takes longer to build
+   - Watch logs for "Build succeeded" and "Live"
+   - Your frontend URL will be: `https://retailerfinder-frontend.onrender.com`
+
+7. **Visit your app!**
+   - Go to: `https://retailerfinder-frontend.onrender.com`
+   - You should see the RetailerFinder interface!
+
+---
+
+## Step 8: Update Backend CORS (Important!)
+
+Your backend needs to allow requests from your frontend domain.
+
+**Update `backend/server.js`:**
+
+```javascript
+require('dotenv').config();
+const express = require('express');
+const cors = require('cors');
+const bodyParser = require('body-parser');
+const { Op } = require('sequelize');
+const sequelize = require('./config/database');
+const Retailer = require('./models/retailer');
+const { Parser } = require('json2csv');
+
+const app = express();
+
+// Configure CORS for Render deployment
+const corsOptions = {
+  origin: process.env.FRONTEND_URL || '*',
+  credentials: true
+};
+app.use(cors(corsOptions));
+app.use(bodyParser.json());
+
+// ... rest of your code
+```
+
+**Add FRONTEND_URL to backend environment variables in Render:**
+1. Go to your backend service in Render dashboard
+2. Click "Environment" tab
+3. Add new variable:
+   - **Key:** `FRONTEND_URL`
+   - **Value:** `https://retailerfinder-frontend.onrender.com`
+4. Click "Save Changes"
+5. Service will automatically redeploy
+
+---
+
+## Step 9: Add Sample Data (Optional)
+
+**Connect to your database:**
+
+1. In Render Dashboard, go to your **PostgreSQL database**
+2. Click "Connect" → Copy the "External Database URL"
+3. Use a tool like:
+   - **pgAdmin** (desktop app)
+   - **TablePlus** (desktop app)
+   - **Render Shell** (in dashboard, click "Shell" tab)
+
+**Insert sample data:**
+
+```sql
+INSERT INTO "Retailers" (
+  "companyName", "city", "state", "phone", "email", 
+  "category", "latitude", "longitude", "verified",
+  "createdAt", "updatedAt"
+) VALUES 
+  ('Tech Store', 'Austin', 'TX', '512-555-0100', 'info@techstore.com',
+   'Electronics', 30.2672, -97.7431, true, NOW(), NOW()),
+  ('Green Grocer', 'Portland', 'OR', '503-555-0200', 'contact@greengrocer.com',
+   'Grocery', 45.5152, -122.6784, true, NOW(), NOW()),
+  ('Fashion Boutique', 'New York', 'NY', '212-555-0300', 'hello@fashionboutique.com',
+   'Retail', 40.7128, -74.0060, false, NOW(), NOW());
+```
+
+---
+
+## Important Notes
+
+### Free Tier Limitations
+- **Backend & Frontend:** Will spin down after 15 minutes of inactivity
+- **First request after sleep:** Takes 30-50 seconds (cold start)
+- **Database:** 90-day expiration on free tier (can be extended)
+
+### Keep Services Awake (Optional)
+Use a service like **UptimeRobot** (free) to ping your backend every 14 minutes:
+1. Sign up at https://uptimerobot.com
+2. Add monitor for: `https://retailerfinder-backend.onrender.com/api/retailers`
+3. Check interval: 14 minutes
+
+### Troubleshooting
+
+**Backend not responding:**
+- Check logs in Render dashboard
+- Verify DATABASE_URL is set
+- Ensure port binding: `app.listen(process.env.PORT || 5000)`
+
+**Frontend can't connect to backend:**
+- Check NEXT_PUBLIC_BACKEND_URL is correct
+- Verify CORS settings in backend
+- Check browser console for errors
+
+**Database connection error:**
+- Verify DATABASE_URL in backend environment
+- Check SSL settings in database.js
+- Ensure database is "Available" in Render
+
+**Map not loading:**
+- Verify NEXT_PUBLIC_MAPBOX_TOKEN is set
+- Check Mapbox token is valid
+- Look for errors in browser console
+
+---
+
+## Your Live URLs
+
+After deployment:
+- **Frontend:** https://retailerfinder-frontend.onrender.com
+- **Backend API:** https://retailerfinder-backend.onrender.com/api/retailers
+- **Database:** Managed in Render Dashboard
+
+---
+
+## Next Steps
+
+1. **Test all features:**
+   - Search functionality
+   - Map display
+   - CSV export
+   - Add new retailer
+
+2. **Add custom domain (Optional):**
+   - Render allows free custom domains
+   - Go to service → Settings → Custom Domain
+
+3. **Monitor performance:**
+   - Check logs regularly
+   - Set up UptimeRobot for monitoring
+
+4. **Upgrade if needed:**
+   - Paid plans start at $7/month
+   - No cold starts on paid plans
+   - More database storage
+
+---
+
+## Cost Summary
+
+**100% Free Setup:**
+- ✓ Backend Web Service (Free tier)
+- ✓ Frontend Web Service (Free tier)
+- ✓ PostgreSQL Database (Free tier)
+- ✓ Automatic SSL/HTTPS
+- ✓ Total: $0/month
+
+**Optional Paid Upgrades:**
+- Individual services: $7/month each
+- Database upgrade: $7/month
+- No cold starts + more resources
+
+---
