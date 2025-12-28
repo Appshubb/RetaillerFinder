@@ -1,0 +1,41 @@
+
+### Option A: Using GitHub Web Interface (No Terminal Needed!)
+
+1. **Go to:** https://github.com/new
+2. **Create new repository:**
+   - Repository name: `retailerfinder`
+   - Make it Public or Private
+   - Click "Create repository"
+
+3. **Upload your code:**
+   - Click "uploading an existing file"
+   - Drag and drop your `backend` and `frontend` folders
+   - Click "Commit changes"
+
+### Option B: Using Terminal (If Linux is set up on Chromebook)
+
+```bash
+# Navigate to your project
+cd RetailerFinder
+
+# Initialize git
+git init
+git add .
+git commit -m "Initial commit"
+
+# Connect to GitHub
+git remote add origin https://github.com/YOUR_USERNAME/retailerfinder.git
+git branch -M main
+git push -u origin main
+```
+
+---
+
+## Step 2: Sign Up for Render
+
+1. **Go to:** https://render.com
+2. **Click "Get Started"**
+3. **Sign up with GitHub** (recommended)
+4. **Authorize Render** to access your repositories
+
+---
